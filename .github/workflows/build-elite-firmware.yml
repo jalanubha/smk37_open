@@ -1,0 +1,63 @@
+# Builds Elite firmware and the workbench page with it embedded, on GitHub's Windows runners.
+name: Build Elite firmware
+
+on:
+  push:
+    branches: [elite-firmware-build]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      JL_INSTALLER_URL: https://jl-update.oss-cn-shenzhen.aliyuncs.com/2.5.3.exe
+      JL_INSTALLER_SHA256: 399bd518a28e47a7a0394506cebd5bf658748a58cd6b7c02512e24b4b88c5a5e
+      INNOEXTRACT_URL: https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-windows.zip
+      INNOEXTRACT_SHA256: 6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/cache@v6
+        with:
+          path: build/tools
+          key: wasi-sdk-27-x86_64-windows
+
+      # Unpack the toolchain instead of running the installer, which also installs drivers.
+      # sdk/Build.ps1 then checks all 22 compiler files against sdk/manifest.json.
+      - name: Extract JieLi 2.5.3 toolchain
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $tmp = $env:RUNNER_TEMP
+          function Get-Verified($url, $file, $sha) {
+            Invoke-WebRequest -Uri $url -OutFile $file
+            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
+            if ($actual -ne $sha) { throw "SHA-256 mismatch for ${url}: $actual" }
+          }
+          Get-Verified $env:INNOEXTRACT_URL "$tmp\innoextract.zip" $env:INNOEXTRACT_SHA256
+          Expand-Archive -LiteralPath "$tmp\innoextract.zip" -DestinationPath "$tmp\innoextract"
+          Get-Verified $env:JL_INSTALLER_URL "$tmp\jl-2.5.3.exe" $env:JL_INSTALLER_SHA256
+          & "$tmp\innoextract\innoextract.exe" -s -d "$tmp\jl" --collisions=rename -I 'C$/JL/pi32' "$tmp\jl-2.5.3.exe"
+          if ($LASTEXITCODE) { throw "innoextract failed ($LASTEXITCODE)" }
+          $pi32 = Get-ChildItem -LiteralPath "$tmp\jl" -Recurse -Directory -Filter pi32 | Select-Object -First 1
+          if (!$pi32 -or !(Test-Path -LiteralPath (Join-Path $pi32.FullName 'bin\clang.exe'))) { throw 'pi32 toolchain not found' }
+          "FM1_PI32_TOOLCHAIN=$($pi32.FullName)" >> $env:GITHUB_ENV
+
+      - name: Build firmware and workbench
+        shell: cmd
+        env:
+          FM1_SOURCE_URL: https://github.com/${{ github.repository }}/archive/${{ github.sha }}.zip
+        run: build.bat elite --package
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: smk37-elite-open-${{ github.sha }}
+          path: |
+            build/official-web/elite/SMK37-Open-Source.html
+            build/official-web/elite/SHA256SUMS.txt
+            build/elite/generated/SMK37_ELITE_OPEN.fwsc
+          if-no-files-found: error
