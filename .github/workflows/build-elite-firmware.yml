@@ -41,11 +41,17 @@ jobs:
           Get-Verified $env:INNOEXTRACT_URL "$tmp\innoextract.zip" $env:INNOEXTRACT_SHA256
           Expand-Archive -LiteralPath "$tmp\innoextract.zip" -DestinationPath "$tmp\innoextract"
           Get-Verified $env:JL_INSTALLER_URL "$tmp\jl-2.5.3.exe" $env:JL_INSTALLER_SHA256
-          & "$tmp\innoextract\innoextract.exe" -s -d "$tmp\jl" --collisions=rename -I 'C$/JL/pi32' "$tmp\jl-2.5.3.exe"
+          & "$tmp\innoextract\innoextract.exe" -s -d "$tmp\jl" --collisions=rename "$tmp\jl-2.5.3.exe"
           if ($LASTEXITCODE) { throw "innoextract failed ($LASTEXITCODE)" }
-          $pi32 = Get-ChildItem -LiteralPath "$tmp\jl" -Recurse -Directory -Filter pi32 | Select-Object -First 1
-          if (!$pi32 -or !(Test-Path -LiteralPath (Join-Path $pi32.FullName 'bin\clang.exe'))) { throw 'pi32 toolchain not found' }
-          "FM1_PI32_TOOLCHAIN=$($pi32.FullName)" >> $env:GITHUB_ENV
+          $want = (Get-Content -Raw -LiteralPath sdk/manifest.json | ConvertFrom-Json).external_toolchain.files.'bin/clang.exe'
+          $clang = Get-ChildItem -LiteralPath "$tmp\jl" -Recurse -File -Filter clang.exe |
+            Where-Object { (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant() -eq $want } |
+            Select-Object -First 1
+          if (!$clang) {
+            Get-ChildItem -LiteralPath "$tmp\jl" -Recurse -Directory -Depth 3 | ForEach-Object FullName
+            throw 'No clang.exe matching sdk/manifest.json was extracted'
+          }
+          "FM1_PI32_TOOLCHAIN=$($clang.Directory.Parent.FullName)" >> $env:GITHUB_ENV
 
       - name: Build firmware and workbench
         shell: cmd
