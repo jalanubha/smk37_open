@@ -55,25 +55,39 @@ jobs:
           }
           "FM1_PI32_TOOLCHAIN=$($clang.Directory.Parent.FullName)" >> $env:GITHUB_ENV
 
-      # Temporary: flash space used by each version of the wheel fix (limit from sdk/Package.cs).
-      - name: Measure app size of fix variants
+      # Temporary: flash space with the wheel fix when one cold function is optimised for size.
+      - name: Measure app size with size-optimised candidates
         shell: pwsh
         continue-on-error: true
         run: |
           $limit = 453921
-          $results = foreach ($model in 'elite', 'pro') {
-            foreach ($variant in 'base', 'current', 'compact') {
-              git checkout -q b2d6bcb -- app/board/scan.c
-              if ($variant -eq 'current') { git checkout -q HEAD -- app/board/scan.c }
-              if ($variant -eq 'compact') { git apply .github/size-probe/compact.patch }
+          $marks = [ordered]@{
+            screen_init    = 'void groove_screen_init(void)', '__attribute__((cold, minsize)) void groove_screen_init(void)'
+            draw_ble       = 'static __attribute__((noinline)) void draw_ble(', 'static __attribute__((noinline, cold, minsize)) void draw_ble('
+            project_draw   = 'static __attribute__((noinline)) void project_draw(', 'static __attribute__((noinline, cold, minsize)) void project_draw('
+            effects_draw   = 'static __attribute__((noinline)) void effects_draw(', 'static __attribute__((noinline, cold, minsize)) void effects_draw('
+            edit_page_draw = 'static __attribute__((noinline)) void edit_page_draw(', 'static __attribute__((noinline, cold, minsize)) void edit_page_draw('
+          }
+          $variants = @('none') + @($marks.Keys) + @('all')
+          $results = foreach ($variant in $variants) {
+            git checkout -q HEAD -- app/screen.c
+            $text = [IO.File]::ReadAllText('app/screen.c')
+            foreach ($key in $marks.Keys) {
+              if ($variant -ne $key -and $variant -ne 'all') { continue }
+              $old, $new = $marks[$key]
+              if (([regex]::Matches($text, [regex]::Escape($old))).Count -ne 1) { throw "$key declaration not unique" }
+              $text = $text.Replace($old, $new)
+            }
+            [IO.File]::WriteAllText('app/screen.c', $text)
+            foreach ($model in 'elite', 'pro') {
               $out = powershell -NoProfile -ExecutionPolicy Bypass -File sdk/Build.ps1 -Model $model -FirmwareOnly 2>&1 | Out-String
               $m = [regex]::Match($out, '(\d+) bytes app image')
               if (!$m.Success) { Write-Host "$model $variant produced no size:`n$out" }
               $size = if ($m.Success) { [int]$m.Groups[1].Value } else { -1 }
-              '{0,-6} {1,-8} {2,7} bytes, headroom {3,5}' -f $model, $variant, $size, ($limit - $size)
+              '{0,-6} {1,-15} {2,7} bytes, headroom {3,5}' -f $model, $variant, $size, ($limit - $size)
             }
           }
-          git checkout -q HEAD -- app/board/scan.c
+          git checkout -q HEAD -- app/screen.c
           $results | Write-Host
           $results | Out-File -Append -LiteralPath $env:GITHUB_STEP_SUMMARY
 
