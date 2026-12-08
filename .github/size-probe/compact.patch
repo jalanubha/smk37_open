@@ -1,0 +1,25 @@
+--- a/app/board/scan.c
++++ b/app/board/scan.c
+@@ -820,12 +820,16 @@
+             value=value?(value*127+511)/1023:0;
+         if((kind==SMK37_KEY||kind==SMK37_PAD) && (message&65535) && !value)value=1;
+         if(kind==SMK37_FADER && id>=4) {
+-            static u16 centre[2];static u8 ready;
+-            unsigned bit=1U<<(id-4);
+-            if(!(ready&bit)){centre[id-4]=value;ready|=bit;}
+-            int v=(int)value-centre[id-4];
+-            /* Pitch rests at centre; modulation rests at its lower stop. */
+-            if(id==4){if(v>-7&&v<7)v=0;v+=64;}
++            static u16 centre[2]={65535,65535};
++            unsigned mod=id-4;
++#ifdef SMK37_MODEL_ELITE
++            /* Elite mod pot reads highest at rest; 639 is gl_prc full scale (1023*5>>3). */
++            if(mod)value=639-value;
++#endif
++            /* Pitch rests at its power-on reading. Mod has no spring: rest is the lowest reading seen. */
++            if(mod?value<centre[1]:centre[0]==65535)centre[mod]=value;
++            int v=(int)value-centre[mod];
++            if(!mod){if(v>-7&&v<7)v=0;v+=64;}
+             value=v<0?0:v>127?127:(unsigned)v;
+         }
+         smk37_control_event(kind,id,kind==SMK37_ENCODER?(s16)value:(int)value);

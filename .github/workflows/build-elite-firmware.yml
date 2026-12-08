@@ -20,6 +20,8 @@ jobs:
       INNOEXTRACT_SHA256: 6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: actions/cache@v6
         with:
@@ -52,6 +54,28 @@ jobs:
             throw 'No clang.exe matching sdk/manifest.json was extracted'
           }
           "FM1_PI32_TOOLCHAIN=$($clang.Directory.Parent.FullName)" >> $env:GITHUB_ENV
+
+      # Temporary: flash space used by each version of the wheel fix (limit from sdk/Package.cs).
+      - name: Measure app size of fix variants
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $limit = 453921
+          $results = foreach ($model in 'elite', 'pro') {
+            foreach ($variant in 'base', 'current', 'compact') {
+              git checkout -q b2d6bcb -- app/board/scan.c
+              if ($variant -eq 'current') { git checkout -q HEAD -- app/board/scan.c }
+              if ($variant -eq 'compact') { git apply .github/size-probe/compact.patch }
+              $out = powershell -NoProfile -ExecutionPolicy Bypass -File sdk/Build.ps1 -Model $model -FirmwareOnly 2>&1 | Out-String
+              $m = [regex]::Match($out, '(\d+) bytes app image')
+              if (!$m.Success) { Write-Host "$model $variant produced no size:`n$out" }
+              $size = if ($m.Success) { [int]$m.Groups[1].Value } else { -1 }
+              '{0,-6} {1,-8} {2,7} bytes, headroom {3,5}' -f $model, $variant, $size, ($limit - $size)
+            }
+          }
+          git checkout -q HEAD -- app/board/scan.c
+          $results | Write-Host
+          $results | Out-File -Append -LiteralPath $env:GITHUB_STEP_SUMMARY
 
       - name: Build firmware and workbench
         shell: cmd
