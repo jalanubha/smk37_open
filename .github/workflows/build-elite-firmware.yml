@@ -55,36 +55,6 @@ jobs:
           }
           "FM1_PI32_TOOLCHAIN=$($clang.Directory.Parent.FullName)" >> $env:GITHUB_ENV
 
-      # Temporary: flash use of compact wheel fix variants, each with edit_page_draw size-optimised.
-      - name: Measure compact fix variants
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          $limit = 453921
-          $bin = Join-Path $env:FM1_PI32_TOOLCHAIN 'bin'
-          $edit = 'static __attribute__((noinline)) void edit_page_draw(', 'static __attribute__((noinline, cold, minsize)) void edit_page_draw('
-          $results = foreach ($variant in 'pr', 'merged', 'merged-noternary', 'bit', 'bit-noternary') {
-            git checkout -q HEAD -- app
-            if ($variant -ne 'pr') {
-              git checkout -q b2d6bcb -- app/board/scan.c
-              git apply ".github/size-probe/$variant.patch"
-              if ($LASTEXITCODE) { throw "$variant patch failed" }
-            }
-            $t = [IO.File]::ReadAllText('app/screen.c'); [IO.File]::WriteAllText('app/screen.c', $t.Replace($edit[0], $edit[1]))
-            foreach ($model in 'elite', 'pro') {
-              $out = powershell -NoProfile -ExecutionPolicy Bypass -File sdk/Build.ps1 -Model $model -FirmwareOnly 2>&1 | Out-String
-              $m = [regex]::Match($out, '(\d+) bytes app image')
-              if (!$m.Success) { Write-Host "$model $variant produced no size:`n$out" }
-              $size = if ($m.Success) { [int]$m.Groups[1].Value } else { -1 }
-              $fn = (& "$bin\llvm-nm.exe" -S build/$model/sdk.elf | Select-String ' smk37_scan_read$' | Select-Object -First 1).Line
-              $fnSize = if ($fn) { [Convert]::ToInt32($fn.Split(' ')[1], 16) } else { -1 }
-              '{0,-6} {1,-17} image {2,7}, headroom {3,5}, smk37_scan_read {4} bytes' -f $model, $variant, $size, ($limit - $size), $fnSize
-            }
-          }
-          git checkout -q HEAD -- app
-          $results | Write-Host
-          $results | Out-File -Append -LiteralPath $env:GITHUB_STEP_SUMMARY
-
       - name: Build firmware and workbench
         shell: cmd
         env:
