@@ -252,12 +252,14 @@ static char edit_character(char old, int delta)
 }
 struct draw_cache {
     unsigned shown_page;
-    uint32_t header_cache, title_cache, middle_cache, hint_cache, hold_cache, seq_cache, shortcut_cache;
+    uint32_t header_cache, title_cache, middle_cache, hint_cache, hold_cache, seq_cache, shortcut_cache, battery_cache;
     uint32_t foot_cache[4], row_cache[8], middle_shape, cell_cache[8][16], tile_cache[16];
     unsigned meter_cache[8];
 };
 static struct draw_cache saved_cache, band_cache, *cache = &saved_cache;
 static uint32_t led_cache;
+/* Battery ADC (0..1023) times 16, smoothed over 16 control polls. */
+static unsigned battery_avg;
 static uint16_t button_led_cache;
 static struct groove_view frame_views[GROOVE_TRACKS];
 static uint8_t frame_step_notes[16], frame_effects[4];
@@ -486,7 +488,11 @@ static __attribute__((noinline)) void header(const struct groove_view *v)
         ((uint32_t)v->playing << 16) | (writing << 17) |
         ((uint32_t)v->clock_mode << 18) | ((uint32_t)v->clock_state << 19) | (step_follow << 22) | (groove_arp_enabled(track) << 23) |
         ((uint32_t)(v->sequence_length >> 4) << 24) | (groove_project_dirty() << 27) | (paused << 28) | (count << 29);
-    if (sig == cache->header_cache)
+    /* Placeholder range until calibrated on the device; SHIFT shows the raw reading. */
+    enum { BATTERY_EMPTY = 512, BATTERY_STEP = 28 };
+    unsigned raw = battery_avg >> 4, level = raw > BATTERY_EMPTY ? (raw - BATTERY_EMPTY) / BATTERY_STEP + 1 : 0;
+    unsigned battery = smk37_shift() ? raw | 0x10000U : level > 5 ? 5 : level;
+    if (sig == cache->header_cache && battery == cache->battery_cache)
         return;
     uint32_t previous = cache->header_cache, changed = sig ^ previous;
     unsigned first = previous == ~0U;
@@ -524,13 +530,19 @@ static __attribute__((noinline)) void header(const struct groove_view *v)
     }
     if (first || (changed & (1U << 22)))
         color_text(142, 7, step_follow ? "FOLLOW" : "EDIT  ", step_follow ? GREEN : AMBER);
-    if (first || (changed & ((1U << 16) | (1U << 17) | (1U << 23) | (7U << 29)))) {
+    if (first || battery != cache->battery_cache || (changed & ((1U << 16) | (1U << 17) | (1U << 23) | (7U << 29)))) {
         uint16_t color = writing ? AMBER : PANEL;
         paint_fill(181, 7, 51, 16, color);
         char counting[] = "CNT 4"; counting[4] = (char)('0' + count);
-        text(192, 12, writing ? count ? counting : v->playing ? "REC" : "STEP"
-             : groove_arp_enabled(track) ? "ARP" : "LIVE", 1, writing ? BACK : TEXT, color);
+        if (writing || groove_arp_enabled(track))
+            text(192, 12, writing ? count ? counting : v->playing ? "REC" : "STEP" : "ARP", 1, writing ? BACK : TEXT, color);
+        else if (battery >> 16)
+            number(192, 12, (int)raw, 4, 1, TEXT, color);
+        else /* Five level cells, drawn like the track step cells. */
+            for (unsigned i = 0; i < 5; ++i)
+                paint_fill(188 + i * 8, 11, 4, 8, i >= battery ? BACK : battery > 1 ? GREEN : AMBER);
     }
+    cache->battery_cache = battery;
 }
 static __attribute__((noinline)) void overview(const struct groove_view v[8])
 {
@@ -2668,6 +2680,7 @@ void groove_screen_control(void)
 {
     struct fm1_controls controls;
     fm1_controls_read(&controls);
+    battery_avg += controls.battery - (battery_avg >> 4);
     if (shift_visible != smk37_shift()) {
         shift_visible = smk37_shift();
         saved_cache.shown_page = ~0U;

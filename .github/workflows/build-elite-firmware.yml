@@ -3,7 +3,7 @@ name: Build Elite firmware
 
 on:
   push:
-    branches: [elite-firmware-build]
+    branches: [elite-firmware-build, elite-plus]
   workflow_dispatch:
 
 permissions:
@@ -68,4 +68,13 @@ jobs:
             build/official-web/elite/SMK37-Open-Source.html
             build/official-web/elite/SHA256SUMS.txt
             build/elite/generated/SMK37_ELITE_OPEN.fwsc
+            build/elite/sdk.map
           if-no-files-found: error
+
+      # The link map shows what fills the flash when the package does not fit.
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: smk37-elite-map-${{ github.sha }}
+          path: build/elite/sdk.map
+          if-no-files-found: ignore
