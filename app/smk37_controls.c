@@ -347,7 +347,8 @@ uint32_t smk37_pad_color(unsigned pad,unsigned lit)
 unsigned smk37_play_setting(unsigned id) {return play_settings[id];}
 void smk37_play_setting_edit(unsigned id,int delta)
 {
-    int next=play_settings[id]+(delta>0?1:-1);
+    /* Pad light is stored as dimming, so clockwise (brighter) steps it down. */
+    int next=play_settings[id]+((delta>0)!=(id==1)?1:-1);
     if(next<0 || next>play_limits[id])return;
     play_settings[id]=(uint8_t)next;
     if(id<3)groove_settings_panel_changed();
