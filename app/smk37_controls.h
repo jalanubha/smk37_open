@@ -13,6 +13,10 @@ unsigned smk37_fader_bank(void);
 unsigned smk37_pad_steps(void);
 unsigned smk37_shift(void);
 uint32_t smk37_pad_color(unsigned pad, unsigned lit);
+/* SEQ 8/8 PLAY: 0 velocity curve, 1 pad light, 2 knob acceleration, 3 key hold. */
+unsigned smk37_play_setting(unsigned id);
+void smk37_play_setting_edit(unsigned id, int delta);
+void smk37_play_settings_apply(unsigned curve, unsigned other);
 unsigned smk37_pickup_mask(void);
 uint32_t smk37_fader_feedback(void);
 unsigned smk37_master_level(void);

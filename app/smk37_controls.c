@@ -18,6 +18,10 @@ static uint8_t pad_pressure[16], channel_pressure[16];
 static uint16_t wheel_channels[2];
 static uint8_t wheel_value[2] = {64,0};
 static uint8_t wheel_last_channel[2];
+/* Velocity curve, pad light, knob acceleration (saved) and key hold (live). */
+static uint8_t play_settings[4], keys_down;
+static const uint8_t play_limits[4] = {4,3,1,1};
+static uint32_t encoder_time[4];
 
 /* FM1 button IDs remain the common application's interface. Physical IDs
  * come exclusively from the Pro/Elite scanner and are never used as MIDI IDs. */
@@ -80,7 +84,7 @@ void smk37_controls_panic(void)
     /* Queue loss can discard button-up and encoder events as well as notes. */
     physical_buttons=shifted_buttons=panel.buttons=shortcut_pads=0;
     memset(panel.encoders,0,sizeof panel.encoders);
-    pedal_down=0;
+    pedal_down=keys_down=0;
     wheel_value[0]=64;wheel_value[1]=0;
 }
 
@@ -103,6 +107,8 @@ static void play(struct held_note *held,unsigned note,unsigned velocity,unsigned
     groove_midi_poll();
     release(held);
     if(note>=128 || !velocity)return;
+    unsigned curve=play_settings[0],rest=127-velocity;
+    velocity=curve==1?127-rest*rest/127:curve==2?(velocity*velocity+126)/127:curve==3?100:curve==4?127:velocity;
     smk37_screen_note(track,note);
     unsigned channel=groove_midi_input_channel(track);
     if(groove_track_role(track)==GROOVE_TRACK_OFF)return;
@@ -186,8 +192,13 @@ static void fader(unsigned id,unsigned value)
 void smk37_control_event(unsigned kind,unsigned id,int value)
 {
     if(kind==SMK37_KEY && id<37) {
-        if(!value)release(&held_notes[id]);
-        else {
+        if(!value) {
+            keys_down-=!!keys_down;
+            if(!play_settings[3])release(&held_notes[id]);
+        } else {
+            /* Key hold: the first key of a new chord releases the held one. */
+            if(!keys_down++ && play_settings[3])
+                for(unsigned i=0;i<37;++i)release(&held_notes[i]);
             unsigned track=smk37_performance_track(0);
             int note;
             if(groove_source_type(track)==GROOVE_SAMPLE) {
@@ -226,6 +237,11 @@ void smk37_control_event(unsigned kind,unsigned id,int value)
         pressure(id,(unsigned)value);
     } else if(kind==SMK37_ENCODER && id<8) {
         if(id<7) {
+            if(id<4 && play_settings[2]) {
+                uint32_t now=fm1_millis(),gap=now-encoder_time[id];
+                encoder_time[id]=now;
+                if(gap<40)value*=gap<20?4:2;
+            }
             int sum=panel.encoders[encoder_map[id]]+value;
             panel.encoders[encoder_map[id]]=sum>32767?32767:sum<-32768?-32768:sum;
         } else {
@@ -312,7 +328,7 @@ unsigned smk37_pad_steps(void) {return step_pads;}
 unsigned smk37_shift(void) {return physical_buttons&1U;}
 unsigned smk37_pad_aftertouch(void)
 { return channel_pressure[groove_midi_input_channel(smk37_performance_track(1))]; }
-uint32_t smk37_pad_color(unsigned pad,unsigned lit)
+static uint32_t pad_base(unsigned pad,unsigned lit)
 {
     if(smk37_shift()) {
         if(pad<8)return pad==smk37_screen_track()?0x183030:0x041010;
@@ -321,6 +337,26 @@ uint32_t smk37_pad_color(unsigned pad,unsigned lit)
         return view.muted?0x301008:0x081808;
     }
     return lit?0x183010:step_pads?0x100818:0x040804;
+}
+uint32_t smk37_pad_color(unsigned pad,unsigned lit)
+{
+    uint32_t c=pad_base(pad,lit),quarter=(c>>2)&0x3f3f3f;
+    unsigned light=play_settings[1];
+    return light==1?c-quarter:light==2?(c>>1)&0x7f7f7f:light==3?quarter:c;
+}
+unsigned smk37_play_setting(unsigned id) {return play_settings[id];}
+void smk37_play_setting_edit(unsigned id,int delta)
+{
+    int next=play_settings[id]+(delta>0?1:-1);
+    if(next<0 || next>play_limits[id])return;
+    play_settings[id]=(uint8_t)next;
+    if(id<3)groove_settings_panel_changed();
+    else if(!next)for(unsigned i=0;i<37;++i)release(&held_notes[i]);
+}
+void smk37_play_settings_apply(unsigned curve,unsigned other)
+{
+    play_settings[0]=(uint8_t)(curve>4?0:curve);
+    play_settings[1]=(uint8_t)(other&3);play_settings[2]=(uint8_t)((other>>2)&1);
 }
 unsigned smk37_pickup_mask(void) {return pickup;}
 uint32_t smk37_fader_feedback(void) {return fader_feedback;}

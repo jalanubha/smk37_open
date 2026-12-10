@@ -762,7 +762,7 @@ static int session_settings_load(unsigned before_project)
         r=fm1_flash_read(address+offsetof(struct tuning_sector,panel),&p,sizeof p);
         if(r)return r;
         if(p.magic==PANEL_MAGIC && p.data[0]<8 && p.data[1]<8 &&
-           p.data[2]<=4 && p.data[3]<=4 &&
+           (p.data[2]&7)<=4 && (p.data[3]&7)<=4 &&
            p.crc==~groove_crc32(~0U,&p,offsetof(struct panel_settings,crc)))
             smk37_panel_preferences_apply(p.data);
     }

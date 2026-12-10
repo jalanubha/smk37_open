@@ -164,7 +164,7 @@ static unsigned panel_modes_seen;
 static uint32_t fader_feedback_seen;
 static unsigned boot_active, boot_phase;
 static uint32_t boot_started;
-static const char *const seq_pages[] = {"1/7 BASIC", "2/7 STEP DETAILS", "3/7 RHYTHM/REC", "4/7 LOCKS", "5/7 SYNC / LOOP", "6/7 MIDI TRACK", "7/7 MIDI OUTPUT"};
+static const char *const seq_pages[] = {"1/8 BASIC", "2/8 STEP DETAILS", "3/8 RHYTHM/REC", "4/8 LOCKS", "5/8 SYNC / LOOP", "6/8 MIDI TRACK", "7/8 MIDI OUTPUT", "8/8 PLAY"};
 /* Keep input and output channels together; output switches are global. */
 /* 10 is the input-channel preference; 255 marks an unused control. */
 static const uint8_t seq_midi_parameters[2][4] = {{10,1,0,2},{9,4,255,255}};
@@ -1538,6 +1538,13 @@ static __attribute__((noinline, cold, minsize)) void draw_page_body(const struct
                 else decimal(value, v->tempo, 1);
             } else if (col == 2) decimal(value, v->next_length, 1);
             else { static const char *const sources[] = {"AUTO", "USB", "BLE", "DIN"}; strcpy(value, sources[groove_midi_setting(track,6)]); }
+        } else if (visible == STEPS && seq_page == 7) {
+            static const char *const labels[] = {"VELOCITY", "PAD LIGHT", "ACCEL", "KEY HOLD"};
+            static const char *const names[] = {"NORMAL", "SOFT", "HARD", "FIX 100", "FIX 127",
+                                                "100%", "75%", "50%", "25%", "OFF", "ON", "OFF", "ON"};
+            static const uint8_t first[] = {0, 5, 9, 11};
+            label = labels[col];
+            strcpy(value, names[first[col] + smk37_play_setting(col)]);
         } else if (visible == STEPS && seq_page >= 5) {
             static const char *const labels[2][4] = {{"IN CH", "OUT CH", "SEQ", "OUT PORT"}, {"SEQ OUT", "KEY OUT", "", ""}};
             unsigned parameter = seq_midi_parameters[seq_page - 5][col], setting = groove_midi_setting(track,parameter);
@@ -2465,7 +2472,7 @@ static int apply_controls(const struct fm1_controls *controls, uint32_t now,
                 }
                 int oct_delta = (int)((pressed >> OCT_UP) & 1U) - (int)((pressed >> OCT_DOWN) & 1U);
                 if (page == STEPS) {
-                    unsigned next = (unsigned)clamp((int)seq_page + controls->encoders[1], 0, 6);
+                    unsigned next = (unsigned)clamp((int)seq_page + controls->encoders[1], 0, 7);
                     struct groove_view v; groove_get_view(track, cursor, &v);
                     int move = controls->encoders[6] + (!next ? controls->encoders[3] : 0);
                     if (next != seq_page || move || oct_delta) {
@@ -2486,6 +2493,9 @@ static int apply_controls(const struct fm1_controls *controls, uint32_t now,
                         if (controls->encoders[3] && groove_clock_mode()) {
                             announce("EXT CLOCK - CHANGE BPM AT SOURCE", now + 2000U);
                         }
+                    } else if (seq_page == 7) {
+                        for (unsigned i = 0; i < 4; ++i)
+                            if (controls->encoders[2 + i]) smk37_play_setting_edit(i, controls->encoders[2 + i]);
                     } else if (seq_page >= 5) {
                         for (unsigned i = 0; i < 4; ++i) if (controls->encoders[2+i]) {
                             int r = 0;
@@ -2842,12 +2852,16 @@ void smk37_panel_preferences_read(uint8_t data[4])
         data[i]=(uint8_t)smk37_performance_track(i);
         data[i+2]=(uint8_t)(smk37_performance_octave(i)+2);
     }
+    /* Play settings ride in the octave bytes' unused high bits. */
+    data[2]|=(uint8_t)(smk37_play_setting(0)<<3);
+    data[3]|=(uint8_t)((smk37_play_setting(1)|smk37_play_setting(2)<<2)<<3);
 }
 void smk37_panel_preferences_apply(const uint8_t data[4])
 {
     for(unsigned i=0;i<2;++i) {
-        instrument_track[i]=data[i]; instrument_octave[i]=(int)data[i+2]-2;
+        instrument_track[i]=data[i]; instrument_octave[i]=(int)(data[i+2]&7)-2;
     }
+    smk37_play_settings_apply(data[2]>>3,data[3]>>3);
     track=instrument_track[pad_focus];octave=instrument_octave[pad_focus];
     cache->shown_page=~0U;
 }
