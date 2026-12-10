@@ -20,7 +20,7 @@ static __attribute__((noinline)) void display_data(const void *bytes,unsigned le
 {
     if(length) {fm1_lcd_send_data(bytes,length);fm1_lcd_wait();fm1_lcd_deselect();}
 }
-static void display_window(unsigned x,unsigned y,unsigned width,unsigned height)
+static __attribute__((noinline)) void display_window(unsigned x,unsigned y,unsigned width,unsigned height)
 {
     unsigned xmax=x+width-1,ymax=y+height-1;
     const uint8_t bounds[8]={(uint8_t)(x>>8),(uint8_t)x,(uint8_t)(xmax>>8),(uint8_t)xmax,
