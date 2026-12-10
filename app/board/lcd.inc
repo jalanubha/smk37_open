@@ -11,11 +11,12 @@ static void display_finish(void)
         fm1_lcd_wait();fm1_lcd_deselect();display_pending=0;
     }
 }
-static void display_command(uint8_t command)
+/* Out of line: each call waits on SPI anyway, and inlining them everywhere cost flash. */
+static __attribute__((noinline)) void display_command(uint8_t command)
 {
     fm1_lcd_send_cmd(command);fm1_lcd_wait();fm1_lcd_deselect();
 }
-static void display_data(const void *bytes,unsigned length)
+static __attribute__((noinline)) void display_data(const void *bytes,unsigned length)
 {
     if(length) {fm1_lcd_send_data(bytes,length);fm1_lcd_wait();fm1_lcd_deselect();}
 }
@@ -82,11 +83,11 @@ static const uint8_t display_setup[]={
     0xe1,14,0xd0,8,0x0e,9,9,5,0x31,0x33,0x48,0x17,0x14,0x15,0x31,0x34,
     0x21,0,0x28,0,0x45,50
 };
-static void display_delay(unsigned ms)
+static __attribute__((noinline)) void display_delay(unsigned ms)
 {
     while(ms--)for(volatile unsigned spin=0;spin<25000;spin++) {}
 }
-void fm1_screen_init(void)
+__attribute__((cold, minsize)) void fm1_screen_init(void)
 {
     display_finish();fm1_lcd_hw_init();fm1_lcd_baud(4);
     display_command(0x28);display_delay(100);
